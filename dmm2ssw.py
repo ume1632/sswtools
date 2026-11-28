@@ -536,17 +536,23 @@ class _ResolvePageLink:
     def __call__(self, summ, args):
         _verbose('Processing list link')
 
-        for attr in ('series', 'label'):
+        for attr in ('series', 'label', 'maker'):
             # 設定済みリンクは置き換えない
             if (attr == 'series' and summ['link_series']) or \
-               (attr == 'label'  and summ['link_label']):
+               (attr == 'label'  and summ['link_label'])  or \
+               (attr == 'maker'  and summ['link_label']):
                 continue
 
             list_type = ''
             list_page = summ[attr]
 
-            if (list_page == '') and (attr == 'label'):
-                list_page = summ['maker']
+            # 検索対象が同じならレーベル一覧に統合
+            if (attr != 'label' and (list_page == summ['label'])):
+                continue
+
+            # レーベル一覧設定済みであればメーカー検索不要
+            if (attr == 'maker' and summ['link_label']):
+                continue
 
             if list_page:
                 if list_page == '__HIDE__':
