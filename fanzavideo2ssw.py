@@ -19,6 +19,8 @@ _ReturnVal = _namedtuple('ReturnVal',
                           'actress', 'link_label', 'link_series',
                           'wktxt_a', 'wktxt_t'))
 
+_verbose = None
+
 # 品番生成
 def gen_pid(url):
     parsed_url = urlparse(url)
@@ -41,6 +43,10 @@ def _trim_name(name):
 
 # コマンドライン引数の解釈
 def _get_args(argv, p_args):
+
+    global _VERBOSE
+    global _verbose
+
     argparser = argparse.ArgumentParser(
         description='URLから素人系総合wiki用ウィキテキストを作成する')
 
@@ -87,7 +93,19 @@ def _get_args(argv, p_args):
                            action='store_true',
                            default=getattr(p_args, 'fastest', False))
 
+    argparser.add_argument('-v', '--verbose',
+                           help='デバッグ用情報を出力する',
+                           action='count',
+                           default=getattr(p_args, 'verbose', 0))
+
     args = argparser.parse_args(argv)
+
+    if args.verbose and __name__ != '__main__':
+        args.verbose -= 1
+    _VERBOSE = args.verbose
+
+    _verbose = _libssw.def_verbose(_VERBOSE, _libssw.ownname(__file__))
+    _verbose('verbose mode on')  # verbose モードでなければ無視される
 
     if args.fastest:
         for a in ('follow_rdr', 'check_listpage', 'check_rltd'):
@@ -123,9 +141,16 @@ def fanzaVideoParser(soup, summ, service):
 
     head = soup.find('head')
 
-    title = head.find('meta', property='og:title')
-    if title:
-        summ['title'] = _libssw._fix_ngword(title['content'])
+    if service == 'ama':
+        title = soup.find('span', class_='break-all')
+        if title:
+            for badge in title.find_all('span', class_='text-red-900'):
+                badge.decompose()
+            summ['title'] = _libssw._fix_ngword(title.get_text(strip=True))
+    else:
+        title = head.find('meta', property='og:title')
+        if title:
+            summ['title'] = _libssw._fix_ngword(title['content'])
 
     flex = soup.find('div', class_='flex relative')
     flex4 = flex.find('div', class_='flex flex-col gap-4')
@@ -155,7 +180,12 @@ def fanzaVideoParser(soup, summ, service):
             summ['release'] = span[1].text
         elif inlineFlex == '名前：':
             name= span[1].text
-            summ['subtitle'] = name
+            re_age = re.compile(r'(\(\d+?\))$')
+            try:
+                age = re_age.findall(name)[0]
+            except IndexError:
+                age = ''
+            summ['subtitle'] = age
         elif inlineFlex == 'サイズ：':
             size = span[1].text
             re_size = re.compile(r'[TBWH]-+ *')
@@ -211,8 +241,8 @@ def FanzaFormat_a(summ, anum, astr, service):
         wtext += '//{0[title_dmm]} #検索用\n'.format(summ)
     # タイトルおよびメーカー
     if service == 'ama':
-        titleline = '[[{0[label]} {0[subtitle]} {0[size]}>{0[url]}]]'.format(summ) if summ['size'] \
-        else '[[{0[label]} {0[subtitle]}>{0[url]}]]'.format(summ)
+        titleline = '[[{0[label]} {0[title]}{0[subtitle]} {0[size]}>{0[url]}]]'.format(summ) if summ['size'] \
+        else '[[{0[label]} {0[title]}{0[subtitle]}>{0[url]}]]'.format(summ)
     else:
         # レーベルの並記
         maker = summ['maker'].split('（')[0]
@@ -259,9 +289,9 @@ def FanzaFormat_t(summ, astr, service, add_column, retrieval):
     else:
         wtext += '|[[{0[image_sm]}>{0[image_lg]}]]'.format(summ) if summ['url'] else '|'
 
-    # サブタイトル
-    wtext += '|{0[subtitle]}~~{0[size]}'.format(summ) if summ['size'] \
-             else '|{0[subtitle]}'.format(summ)
+    # タイトル
+    wtext += '|{0[title]}{0[subtitle]}~~{0[size]}'.format(summ) if summ['size'] \
+             else '|{0[title]}{0[subtitle]}'.format(summ)
 
     # 出演者
     if astr:
@@ -306,7 +336,7 @@ def main(props=_libssw.Summary(), p_args = argparse.Namespace, dmmparser=None):
 
     # サービス未指定時の自動決定
     if not service:
-        if '/amateur/' in reqUrl:
+        if ('/amateur/' in reqUrl) or ('/videoc/' in reqUrl):
             service = 'ama'
         else:
             service = 'video'
@@ -339,21 +369,7 @@ def main(props=_libssw.Summary(), p_args = argparse.Namespace, dmmparser=None):
                                                       summ['number'],
                                                       args.follow_rdr)
 
-    # table形式用副題の生成
-    if retrieval == 'series':
-        # シリーズ名が list_page にあってタイトルの先頭からシリーズ名と
-        # 同じ文字列があれば落とす。
-        # list_page に値がなければタイトルをそのまま入れる。
-        if not summ['subtitle']:
-            summ['subtitle'] = _re.sub(
-                r'^{}[、。！？・…♥]*'.format(summ['series']),
-                '',
-                summ['title'],
-                flags=_re.I).strip()
-
-    elif not summ['subtitle']:
-        # タイトルをそのまま副題に(表形式用)
-        summ['subtitle'] = summ['title']
+    _verbose('summ: ', summ.items())
 
     # Wikiテキスト作成
     wktxt_a = FanzaFormat_a(summ, pnum, pfmrsstr, service) if args.table != 1 else ()
